@@ -11,7 +11,7 @@ def osc52(s):
     encoded = base64.b64encode(s).decode()
     return f'\x1b]52;c;{encoded}\a'
 
-def osc52_copy(s):
+def copy(s):
     esc = osc52(s)
     term = os.environ['TERM']
     if term.startswith('screen') or term.startswith('tmux'):
@@ -22,4 +22,4 @@ def osc52_copy(s):
 if __name__ == '__main__':
     import sys
     data = ' '.join(sys.argv[1:]) or sys.stdin.read().rstrip('\n')
-    osc52_copy(data)
+    copy(data)

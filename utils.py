@@ -96,7 +96,8 @@ _try_import_from('misc', ['human_readable', 'parse_human', 'parse_time'])
 
 T, F, N = True, False, None
 
-EMOJI = '\U0001F600'
+EMOJI = '\N{GRINNING FACE}'
+ZWJ = '\N{ZERO WIDTH JOINER}'
 
 _empty = functools2.Sentinel('<empty>')
 
@@ -128,7 +129,7 @@ def lwrap(f, name=None):
 
 def lwrap_alias(f=None, name=None):
     if f is None or isinstance(f, str):
-        return partial(lwrap_alias, name=f or name)
+        return partial(lwrap_alias, name=name if f is None else f)
     if name is None:
         name = 'l' + f.__name__
     f2 = lwrap(f, name)
@@ -340,21 +341,22 @@ def stroff(s, off):
 def letters(num=26):
     return ''.join(islice(itertools.cycle(string.ascii_lowercase), num))
 
+
 @alias('rletters')
 def randletters(num=10, mixedcase=False):
     letters = string.ascii_letters if mixedcase else string.ascii_lowercase
     return ''.join(random.choice(letters) for i in range(num))
 
-@alias('rwords')
-def randwords(num=10, size=10, stdev=1, mixedcase=False):
-    return [randletters(max(1, int(random.gauss(size, stdev))), mixedcase)
-            for i in range(num)]
+@lwrap_alias('rwords')
+@lwrap_alias('randwords')
+def irandwords(num=10, size=10, stdev=1, mixedcase=False):
+    for i in range(num):
+        yield randletters(max(1, int(random.gauss(size, stdev))), mixedcase)
 
 def shuffled(it):
     lst = list(it)
     random.shuffle(lst)
     return lst
-
 
 def randstream(vals):
     if not isinstance(vals, cabc.Sequence):
@@ -444,8 +446,8 @@ def vpad(s, h, bottom=False, pad=''):
 
 def wc_pad(s, w, pad=' '):
     import wcwidth
-    swidth = wcwidth.wcswidth(s)
-    pwidth = wcwidth.wcswidth(pad)
+    swidth = wcwidth.width(s)
+    pwidth = wcwidth.width(pad)
     n = max(w - swidth, 0) // pwidth
     return s + n*pad
 
@@ -693,13 +695,18 @@ _justs = {'left': str.ljust, 'right': str.rjust, 'center': str.center,
 @pipe_alias('pcr', rows=True)
 @bind_alias('printrows', rows=True)
 def printcols(seq, ncols=None, rows=False, sep='', pad=2, just='left',
-              swidth=None):
+              swidth=None, use_wcwidth=False):
     if not swidth:
         swidth, _ = shutil.get_terminal_size()
+    slen = len
     just = _justs[just]
+    if use_wcwidth:
+        import wcwidth
+        slen = wcwidth.width
+        just = getattr(wcwidth, just.__name__)
     seq = list(map(str, seq))
     if not seq: return
-    width = max(map(len, seq)) + len(sep)
+    width = max(map(slen, seq)) + slen(sep)
     if ncols is None:
         ncols = max((swidth - width) // (width + pad) + 1, 1)
     if rows:
@@ -711,12 +718,17 @@ def printcols(seq, ncols=None, rows=False, sep='', pad=2, just='left',
         print((' ' * pad).join(just(s + sep, width) for s in r).rstrip())
 
 @pipe_alias('p2d')
-def print2d(arr, sep='', pad=2, just='left'):
-    sep = sep.ljust(pad)
+def print2d(arr, sep='', pad=2, just='left', use_wcwidth=False):
+    slen = len
     just = _justs[just]
+    if use_wcwidth:
+        import wcwidth
+        slen = wcwidth.width
+        just = getattr(wcwidth, just.__name__)
+    sep = sep.ljust(pad)
     arr = [[str(o) for o in r] for r in arr]
     if not arr: return
-    widths = [max(len(r[i]) for r in arr if i < len(r))
+    widths = [max(slen(r[i]) for r in arr if i < len(r))
               for i in range(max(map(len, arr)))]
     for r in arr:
         print(sep.join(just(s, w) for s, w in zip(r, widths)).rstrip())
@@ -1698,6 +1710,22 @@ def prunicode(s, printc=False):
             print(unicodedata.name(c))
         except ValueError:
             print(c.encode('unicode_escape').decode())
+
+
+_unicode_names = None
+
+def unicode_search(s):
+    global _unicode_names
+    if _unicode_names == None:
+        _unicode_names = {}
+        for i in range(sys.maxunicode):
+            c = chr(i)
+            try:
+                n = unicodedata.name(c)
+            except ValueError:
+                continue
+            _unicode_names[c] = n
+    return dvsearch(_unicode_names, s)
 
 
 def nospace(s):

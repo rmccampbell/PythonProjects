@@ -10,11 +10,11 @@ UINT64_MASK = (1 << 64) - 1
 
 class WireType(enum.IntEnum):
     VARINT = 0  # int32, int64, uint32, uint64, sint32, sint64, bool, enum
-    I64    = 1  # fixed64, sfixed64, double
-    LEN    = 2  # string, bytes, embedded messages, packed repeated fields
+    I64 = 1  # fixed64, sfixed64, double
+    LEN = 2  # string, bytes, embedded messages, packed repeated fields
     SGROUP = 3  # group start (deprecated)
     EGROUP = 4  # group end (deprecated)
-    I32    = 5  # fixed32, sfixed32, float
+    I32 = 5  # fixed32, sfixed32, float
 
 
 MessageLike: TypeAlias = list['FieldArgs'] | dict[int, 'FieldValueArgs']
@@ -120,12 +120,6 @@ def decode_tag(bts: Iterable[int]):
     return unpack_tag(decode_varint(bts))
 
 
-def decode_len_field(bts: Iterable[int]):
-    bts = iter(bts)
-    n = decode_varint(bts)
-    return bslice(bts, n)
-
-
 def encode_len_field(value: bytes | str | MessageLike):
     if isinstance(value, str):
         value = value.encode()
@@ -134,12 +128,47 @@ def encode_len_field(value: bytes | str | MessageLike):
     return encode_varint(len(value)) + value
 
 
-def decode_i64(bts: Iterable[int]):
-    return int.from_bytes(bslice(bts, 8), 'little')
+def decode_len_field(bts: Iterable[int]):
+    bts = iter(bts)
+    n = decode_varint(bts)
+    return bslice(bts, n)
 
 
-def decode_i32(bts: Iterable[int]):
-    return int.from_bytes(bslice(bts, 4), 'little')
+def encode_packed_values(values: list, wire_type: WireType = None):
+    if wire_type is None:
+        wire_type = (WireType.I64 if values and isinstance(values[0], float)
+                     else WireType.VARINT)
+    encode_func = {
+        WireType.VARINT: encode_varint,
+        WireType.I64: encode_i64,
+        WireType.I32: encode_i32,
+    }.get(wire_type)
+    if encode_func is None:
+        raise ValueError('invalid wire type for packed')
+    return b''.join(encode_func(val) for val in values)
+
+
+def encode_packed(values: list, wire_type: WireType = None):
+    return encode_len_field(encode_packed_values(values, wire_type))
+
+
+def decode_packed_values(bts: Iterable[int], wire_type: WireType = WireType.VARINT):
+    decode_func = {
+        WireType.VARINT: encode_varint,
+        WireType.I64: encode_i64,
+        WireType.I32: encode_i32,
+    }.get(wire_type)
+    if decode_func is None:
+        raise ValueError('invalid wire type for packed')
+    bts = peekable(iter(bts))
+    lst = []
+    while bts:
+        lst.append(decode_func(bts))
+    return lst
+
+
+def decode_packed(bts: Iterable[int], wire_type: WireType = WireType.VARINT):
+    return decode_packed_values(decode_len_field(bts, wire_type))
 
 
 def encode_i64(x: int | float):
@@ -152,6 +181,14 @@ def encode_i32(x: int | float):
     if isinstance(x, float):
         x = float_to_int(x)
     return x.to_bytes(4, 'little')
+
+
+def decode_i64(bts: Iterable[int]):
+    return int.from_bytes(bslice(bts, 8), 'little')
+
+
+def decode_i32(bts: Iterable[int]):
+    return int.from_bytes(bslice(bts, 4), 'little')
 
 
 def encode_field(field_num: int, value: Value, wire_type: WireType | None = None):

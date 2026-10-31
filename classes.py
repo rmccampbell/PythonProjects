@@ -1325,6 +1325,12 @@ class Scanner:
 
 
 
+class Var:
+    def __init__(self, value=None):
+        self.value = value
+    def __repr__(self):
+        return f'Var({self.value!r})'
+
 class COutStream:
     def __init__(self, file=sys.stdout):
         if isinstance(file, str):
@@ -1339,17 +1345,22 @@ class CInStream:
     def __init__(self, file=sys.stdin):
         if isinstance(file, str):
             file = open(file)
-        self.scan = Scanner(file)
+        self.scan = file if isinstance(file, Scanner) else Scanner(file)
         self._eof = False
 
     def __bool__(self):
         return not self._eof
 
-    def __rshift__(self, name):
+    def __rshift__(self, var):
         try:
-            sys._getframe(1).f_locals[name] = self.scan.next_token()
+            token = self.scan.next_token()
         except EOFError:
             self._eof = True
+        else:
+            if isinstance(var, str):
+                sys._getframe(1).f_locals[var] = token
+            else:
+                var.value = token
         return self
 
 

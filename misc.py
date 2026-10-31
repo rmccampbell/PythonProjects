@@ -347,20 +347,23 @@ def frac2dec(f, prec=None):
         return Decimal(f.numerator) / Decimal(f.denominator)
 
 
+SI_PREFIXES = 'KMGTPEZYRQ'
+
 def human_readable(n, prec=1, strip=True, decimal=False, ones='B'):
     base = 1000 if decimal else 1024
-    power = min(max(int(math.log(abs(n), base)), 0), 6) if n else 0
+    power = int(math.log(abs(n), base)) if n else 0
+    power = min(max(power, 0), len(SI_PREFIXES))
     num = '{:.{}f}'.format(n / base**power, prec)
     if strip and '.' in num:
         num = num.rstrip('0').rstrip('.')
-    return num + [ones, *'KMGTPE'][power]
+    return num + [ones, *SI_PREFIXES][power]
 
 
 def parse_human(s, decimal=False):
     base = 1000 if decimal else 1024
     s = s.strip().upper()
-    m = re.fullmatch(r'(.*?)\s*([KMGTPE])?B?', s)
-    power = ' KMGTPE'.index(m.group(2) or ' ')
+    m = re.fullmatch(rf'(.*?)\s*([{SI_PREFIXES}])?B?', s)
+    power = (' ' + SI_PREFIXES).index(m.group(2) or ' ')
     return round(float(m.group(1)) * base**power)
 
 
