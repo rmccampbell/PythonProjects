@@ -209,9 +209,8 @@ def func(code, name=None, globs=None):
     if name is not None:
         return locs[name]
     else:
-        for n in sorted(locs.keys()):
-            return locs[n]
-        raise ValueError('nothing to return')
+        assert len(locs) == 1, 'there must be exactly one name defined'
+        return next(iter(locs.values()))
 
 
 @pipe_alias('i', 'impt', _depth=1)
@@ -336,6 +335,8 @@ def prevchr(c, off=1):
     return chrf(ord(c) - off)
 
 def stroff(s, off):
+    if isinstance(s, bytes):
+        return bytes(c + off for c in s)
     return ''.join(nextchr(c, off) for c in s)
 
 def letters(num=26):
@@ -963,10 +964,10 @@ def lists(its):
     return [list(it) for it in its]
 
 
-for f in (map, zip, range, filter, reversed, enumerate, zip_longest, islice,
-          chunk, window, unique, flatten2, map2):
-    lwrap_alias(f)
-del f
+for _f in (map, zip, range, filter, reversed, enumerate, zip_longest, islice,
+           chunk, window, unique, flatten2, map2):
+    lwrap_alias(_f)
+del _f
 
 
 def xord(c):
@@ -1085,6 +1086,12 @@ def timef(f, *args, **kwargs):
     t=time.perf_counter()
     f(*args, **kwargs)
     return time.perf_counter()-t
+
+
+@pipe_alias('xp')
+@alias('expandp')
+def expandpath(s):
+    return os.path.expandvars(os.path.expanduser(s))
 
 
 try:
@@ -1267,7 +1274,7 @@ def cls():
 @pipe
 def cd(path=None):
     if path:
-        os.chdir(os.path.expanduser(os.path.expandvars(path)))
+        os.chdir(os.path.expandvars(os.path.expanduser(path)))
     return os.getcwd()
 
 ls = pipe(os.listdir)
@@ -1319,7 +1326,7 @@ def np():
     _print_exec(
 '''import numpy, numpy as np
 import numpy.linalg as LA
-from numpy import array as A
+from numpy import array as A, arange as R
 from numpy import int8 as i8, int16 as i16, int32 as i32, int64 as i64
 from numpy import uint8 as u8, uint16 as u16, uint32 as u32, uint64 as u64
 from numpy import float16 as f16, float32 as f32, float64 as f64, bool_ as B
@@ -1557,7 +1564,8 @@ def soundfile():
 
 def sounddevice():
     import sounddevice
-    _print_exec('import sounddevice, sounddevice as sd')
+    _print_exec('import sounddevice, sounddevice as sd\n'
+                "SR = sd.query_devices(kind='output')['default_samplerate']")
     return sounddevice
 
 
@@ -1774,7 +1782,12 @@ def frange(x, y, inclusive=True):
 
 ### Numpy utils ###
 
-def column(a):
+def row(a):
+    import numpy as np
+    return np.asanyarray(a).reshape(1, -1)
+
+@alias('column')
+def col(a):
     import numpy as np
     return np.asanyarray(a).reshape(-1, 1)
 
@@ -1798,16 +1811,13 @@ def atleast_nd(a, nd, newaxes=0):
     return a
 
 
-def slc(i):
-    return slice(i, i+1 or None)
+def slc(i, n=1):
+    return slice(i, i+n or None)
 
-def sslc(i, sz):
-    return slice(i, i+sz)
-
-def row(i):
+def rowi(i):
     return slc(i)
 
-def col(i):
+def coli(i):
     return (slice(None), slc(i))
 
 
@@ -1823,9 +1833,22 @@ def unit(v, axis=-1, ord=2):
     return v / np.linalg.norm(v, ord=ord, axis=axis, keepdims=True)
 
 
+@alias('vdot')
 def dot(a, b, axis=-1, keepdims=False):
     import numpy as np
     return np.sum(np.multiply(a, b), axis=axis, keepdims=keepdims)
+
+
+def cross2d(a, b, axis=-1, keepdims=False):
+    import numpy as np
+    a, b = np.asarray(a), np.asarray(b)
+    if axis != -1:
+        a = np.moveaxis(a, axis, -1)
+        b = np.moveaxis(b, axis, -1)
+    if keepdims:
+        res = a[..., 0:1] * b[..., 1:2] - a[..., 1:2] * b[..., 0:1]
+        return np.moveaxis(res, -1, axis)
+    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
 
 
 def vlen(v, axis=-1, keepdims=False):
@@ -1900,16 +1923,25 @@ def print_array3d(arr):
     print(array3d_repr(arr))
 
 
-def bin_array(arr, width=0):
+def bin_array(arr, width=None):
     import numpy as np
+    arr = np.asanyarray(arr)
+    if width is None:
+        width = arr.dtype.itemsize * 8
     return np.vectorize(BinInt.w(width), [np.object_])(arr)
 
-def hex_array(arr, width=0):
+def hex_array(arr, width=None):
     import numpy as np
+    arr = np.asanyarray(arr)
+    if width is None:
+        width = arr.dtype.itemsize * 2
     return np.vectorize(HexInt.w(width), [np.object_])(arr)
 
-def oct_array(arr, width=0):
+def oct_array(arr, width=None):
     import numpy as np
+    arr = np.asanyarray(arr)
+    if width is None:
+        width = (arr.dtype.itemsize * 8 + 2) // 3
     return np.vectorize(OctInt.w(width), [np.object_])(arr)
 
 
@@ -1966,3 +1998,12 @@ def as_c_buffer(obj):
     import ctypes
     obj = memoryview(obj)
     return (ctypes.c_char * obj.nbytes).from_buffer(obj)
+
+
+def fetch_as_bytesio(url):
+    return io.BytesIO(urlopen(url).read())
+
+
+def github_raw_url(url):
+  return (url.replace('github.com', 'raw.githubusercontent.com')
+          .replace('/blob/', '/'))
