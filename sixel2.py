@@ -2,6 +2,7 @@ import re
 from typing import cast
 import numpy as np
 from numpy.typing import NDArray
+import numpy.ma as ma
 from PIL import Image
 from PIL.Image import Dither, Palette
 
@@ -58,17 +59,22 @@ def image_to_sixel(
     for i, color in enumerate(palette):
         buff.append(f'#{i};2;{color[0]};{color[1]};{color[2]}')
 
-    masked_img = np.ma.array(np.pad(newimg, ((0, -height % 6), (0, 0))))
-    masked_img[height:] = np.ma.masked
+    masked_img = ma.array(np.pad(newimg, ((0, -height % 6), (0, 0))))
+    masked_img[height:] = ma.masked
     # Divide image into strips of 6 rows
     sixel_strips = masked_img.reshape(-1, 6, width)
     for _ in range(6):
         # Pick arbitrary unmarked color for each sixel cell, draw all pixels of
         # those colors in those cells, and mark those pixels as done
         colors = sixel_strips.min(axis=1, keepdims=True)
-        masks = (sixel_strips == colors).data
+        masks = (sixel_strips == colors).data & ~colors.mask
+        sixel_strips[masks] = ma.masked
         # Convert to little-endian bits
         bitmasks = np.packbits(masks, axis=1, bitorder='little')[:, 0]
+        colors = colors[:, 0]
+        color_change = (
+            ~colors.mask
+            & np.insert((colors[:-1] != colors[1:]).data, 0, True, axis=1))
 
     # Replace repeated characters with run-length encoding
     s = re.sub(r'([?-~])\1{3,}', lambda m: f'!{len(m.group())}{m.group(1)}', s)
