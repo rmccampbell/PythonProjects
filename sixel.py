@@ -3,7 +3,8 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-ImageType = NDArray[np.uint8] | Image.Image
+type Array2D[ST: np.generic] = np.ndarray[tuple[int, int], np.dtype[ST]]
+type ImageType = NDArray[np.uint8] | Image.Image
 
 
 def _resolve_size(img: Image.Image, width: int | None, height: int | None
@@ -18,14 +19,14 @@ def _resolve_size(img: Image.Image, width: int | None, height: int | None
         return img.width, img.height
 
 
-def get_palette(img: Image.Image) -> NDArray[np.uint8]:
+def get_palette(img: Image.Image) -> Array2D[np.uint8]:
     return np.array(img.getpalette(), dtype=np.uint8).reshape(-1, 3)
 
 
 def convert_and_quantize(
     img: ImageType, width: int | None = None, height: int | None = None,
     ncolors=256, dither=True
-) -> tuple[NDArray[np.uint8], NDArray[np.uint8]]:
+) -> tuple[Array2D[np.uint8], Array2D[np.uint8]]:
     if isinstance(img, np.ndarray):
         img = Image.fromarray(img)
     size = _resolve_size(img, width, height)
@@ -43,18 +44,19 @@ def convert_and_quantize(
 def image_to_sixel(
         img: ImageType, width: int | None = None, height: int | None = None,
         ncolors=256, dither=True) -> str:
-    img, palette = convert_and_quantize(img, width, height, ncolors, dither)
+    newimg, palette = convert_and_quantize(img, width, height, ncolors, dither)
+    height, width = newimg.shape
     # Convert palette values to 0-100 range
     palette = np.round(palette * (100 / 255)).astype(np.uint8)
     # Sixel header and raster attributes:
     # "<pixel aspect height>;<pixel aspect width>;<image width>;<image height>
-    buff = [f'\x1bPq"1;1;{img.shape[1]};{img.shape[0]}']
+    buff = [f'\x1bPq"1;1;{width};{height}']
     # Setup color map
     for i, color in enumerate(palette):
         buff.append(f'#{i};2;{color[0]};{color[1]};{color[2]}')
     # Divide image into strips of 6 rows
-    for y in range(0, img.shape[0], 6):
-        strip = img[y:y+6].astype(np.int32)
+    for y in range(0, height, 6):
+        strip = newimg[y:y+6].astype(np.int32)
         # Do at most 6 passes per strip
         for _ in range(6):
             # Pick arbitrary unmarked color for each column, draw all pixels of

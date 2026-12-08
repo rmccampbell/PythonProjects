@@ -1,13 +1,18 @@
 import re
+from typing import cast
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
+from PIL.Image import Dither, Palette
 
-ImageType = NDArray[np.uint8] | Image.Image
+
+U8 = np.uint8
+type Array2D[ST: np.generic] = np.ndarray[tuple[int, int], np.dtype[ST]]
+type Array3D[ST: np.generic] = np.ndarray[tuple[int, int, int], np.dtype[ST]]
+type ImageType = NDArray[U8] | Image.Image
 
 
-def _resolve_size(img: Image.Image, width: int | None, height: int | None
-                  ) -> tuple[int, int]:
+def _resolve_size(img: Image.Image, width: int | None, height: int | None):
     if width is not None and height is not None:
         return width, height
     elif width is not None:
@@ -18,72 +23,52 @@ def _resolve_size(img: Image.Image, width: int | None, height: int | None
         return img.width, img.height
 
 
-def get_palette(img: Image.Image) -> NDArray[np.uint8]:
-    return np.array(img.getpalette(), dtype=np.uint8).reshape(-1, 3)
+def get_palette(img: Image.Image) -> Array2D[U8]:
+    return np.array(img.getpalette(), dtype=U8).reshape(-1, 3)
 
 
 def convert_and_quantize(
     img: ImageType, width: int | None = None, height: int | None = None,
     ncolors=256, dither=True
-) -> tuple[NDArray[np.uint8], NDArray[np.uint8]]:
+) -> tuple[Array2D[U8], Array2D[U8]]:
     if isinstance(img, np.ndarray):
         img = Image.fromarray(img)
     size = _resolve_size(img, width, height)
-    if img.mode == 'P' and ncolors == 256 and img.size == size:
-        return np.array(img), get_palette(img)
-
-    img = img.convert('RGB').resize(size)
-    dither_mode = Image.Dither.FLOYDSTEINBERG if dither else Image.Dither.NONE
-    palette_mode = Image.Palette.WEB if dither else Image.Palette.ADAPTIVE
-    palette_img = img.convert(
-        'P', dither=dither_mode, palette=palette_mode, colors=ncolors)
-    return np.array(palette_img), get_palette(palette_img)
+    if img.mode != 'P' or ncolors != 256 or img.size != size:
+        img = img.convert('RGB').resize(size)
+        dither_mode = Dither.FLOYDSTEINBERG if dither else Dither.NONE
+        palette_mode = Palette.WEB if dither else Palette.ADAPTIVE
+        img = img.convert(
+            'P', dither=dither_mode, palette=palette_mode, colors=ncolors)
+    return np.array(img), get_palette(img)
 
 
 def image_to_sixel(
-        img: ImageType, width: int | None = None, height: int | None = None,
-        ncolors=256, dither=True) -> str:
-    img, palette = convert_and_quantize(img, width, height, ncolors, dither)
+    img: ImageType, width: int | None = None, height: int | None = None,
+    ncolors=256, dither=True
+) -> str:
+    newimg, palette = convert_and_quantize(img, width, height, ncolors, dither)
+    height, width = newimg.shape
     # Convert palette values to 0-100 range
-    palette = np.round(palette * (100 / 255)).astype(np.uint8)
+    palette = np.round(palette * (100 / 255)).astype(U8)
     # Sixel header and raster attributes:
     # "<pixel aspect height>;<pixel aspect width>;<image width>;<image height>
-    buff = [f'\x1bPq"1;1;{img.shape[1]};{img.shape[0]}']
+    buff = [f'\x1bPq"1;1;{width};{height}']
     # Setup color map
     for i, color in enumerate(palette):
         buff.append(f'#{i};2;{color[0]};{color[1]};{color[2]}')
 
-    padded_img = np.pad(img, ((0, -img.shape[0] % 6), (0, 0)))
-    mask = np.indices(padded_img.shape)[0] > img.shape[0]
-    masked_img = np.ma.masked_array(padded_img, mask=mask)
+    masked_img = np.ma.array(np.pad(newimg, ((0, -height % 6), (0, 0))))
+    masked_img[height:] = np.ma.masked
     # Divide image into strips of 6 rows
-    for y in range(0, img.shape[0], 6):
-        strip = img[y:y+6].astype(np.int32)
-        # Do at most 6 passes per strip
-        for _ in range(6):
-            lastcolor = -1
-            for column in strip.T:
-                color = next((c for c in column.tolist() if c != -1), -1)
-                mask = (column == color) & (color != -1)
-                column[mask] = -1
-                bitmask = sum(1 << i for i, b in enumerate(mask.tolist()) if b)
-                # Change color only if different from the last color
-                if color != -1:
-                    if color != lastcolor:
-                        buff.append(f'#{color}')
-                    lastcolor = color
-                # Convert to sixel character
-                buff.append(chr(bitmask + 0x3f))
-
-            if np.all(strip == -1):
-                break
-            # Return to start of line
-            buff.append('$')
-        # Next line
-        buff.append('-')
-    # String terminator
-    buff.append('\x1b\\')
-    s = ''.join(buff)
+    sixel_strips = masked_img.reshape(-1, 6, width)
+    for _ in range(6):
+        # Pick arbitrary unmarked color for each sixel cell, draw all pixels of
+        # those colors in those cells, and mark those pixels as done
+        colors = sixel_strips.min(axis=1, keepdims=True)
+        masks = (sixel_strips == colors).data
+        # Convert to little-endian bits
+        bitmasks = np.packbits(masks, axis=1, bitorder='little')[:, 0]
 
     # Replace repeated characters with run-length encoding
     s = re.sub(r'([?-~])\1{3,}', lambda m: f'!{len(m.group())}{m.group(1)}', s)
