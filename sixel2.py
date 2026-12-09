@@ -10,6 +10,8 @@ from PIL.Image import Dither, Palette
 U8 = np.uint8
 type Array2D[ST: np.generic] = np.ndarray[tuple[int, int], np.dtype[ST]]
 type Array3D[ST: np.generic] = np.ndarray[tuple[int, int, int], np.dtype[ST]]
+type Masked2D[ST: np.generic] = ma.MaskedArray[tuple[int, int], np.dtype[ST]]
+type Masked3D[ST: np.generic] = ma.MaskedArray[tuple[int, int, int], np.dtype[ST]]
 type ImageType = NDArray[U8] | Image.Image
 
 
@@ -63,18 +65,30 @@ def image_to_sixel(
     masked_img[height:] = ma.masked
     # Divide image into strips of 6 rows
     sixel_strips = masked_img.reshape(-1, 6, width)
+
+    sixel_data_blocks = []
     for _ in range(6):
         # Pick arbitrary unmarked color for each sixel cell, draw all pixels of
         # those colors in those cells, and mark those pixels as done
-        colors = sixel_strips.min(axis=1, keepdims=True)
-        masks = (sixel_strips == colors).data & ~colors.mask
+        colors_3d = sixel_strips.min(axis=1, keepdims=True)
+        colors = colors_3d[:, 0]
+        empty_rows = np.all(colors.mask, axis=1)
+        if np.all(empty_rows):
+            break
+        masks = (sixel_strips == colors_3d).data & ~colors_3d.mask
         sixel_strips[masks] = ma.masked
         # Convert to little-endian bits
         bitmasks = np.packbits(masks, axis=1, bitorder='little')[:, 0]
-        colors = colors[:, 0]
-        color_change = (
-            ~colors.mask
-            & np.insert((colors[:-1] != colors[1:]).data, 0, True, axis=1))
+        sixel_chars = (bitmasks + 0x3f).view('S1')
+        color_diff = (colors[:, :-1] != colors[:, 1:]).data
+        color_change = ~colors.mask & np.insert(color_diff, 0, True, axis=1)
+        color_strs = np.where(color_change, b'#' + colors.astype(bytes), b'')
+        sixel_data_rows = (np.dstack((color_strs, sixel_chars))
+                           .reshape(sixel_strips.shape[0], -1))
+        sixel_data_rows[empty_rows] = b''
+        sixel_data_blocks.append(sixel_data_rows)
+
+    sixel_data = np.concatenate(sixel_data_blocks, axis=1)
 
     # Replace repeated characters with run-length encoding
     s = re.sub(r'([?-~])\1{3,}', lambda m: f'!{len(m.group())}{m.group(1)}', s)
