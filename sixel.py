@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 import re
 import numpy as np
 from numpy.typing import NDArray
