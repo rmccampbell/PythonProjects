@@ -2,13 +2,13 @@ import re
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
+from PIL.Image import Dither, Palette
 
 type Array2D[ST: np.generic] = np.ndarray[tuple[int, int], np.dtype[ST]]
 type ImageType = NDArray[np.uint8] | Image.Image
 
 
-def _resolve_size(img: Image.Image, width: int | None, height: int | None
-                  ) -> tuple[int, int]:
+def _resolve_size(img: Image.Image, width: int | None, height: int | None):
     if width is not None and height is not None:
         return width, height
     elif width is not None:
@@ -16,11 +16,13 @@ def _resolve_size(img: Image.Image, width: int | None, height: int | None
     elif height is not None:
         return round(img.width * height / img.height), height
     else:
-        return img.width, img.height
+        return img.size
 
 
-def get_palette(img: Image.Image) -> Array2D[np.uint8]:
-    return np.array(img.getpalette(), dtype=np.uint8).reshape(-1, 3)
+def get_palette(img: Image.Image, mode='RGB') -> Array2D[np.uint8]:
+    assert img.palette is not None
+    mode = mode or img.palette.mode
+    return np.array(img.getpalette(mode), dtype=np.uint8).reshape(-1, len(mode))
 
 
 def convert_and_quantize(
@@ -30,12 +32,16 @@ def convert_and_quantize(
     if isinstance(img, np.ndarray):
         img = Image.fromarray(img)
     size = _resolve_size(img, width, height)
-    if img.mode == 'P' and ncolors == 256 and img.size == size:
-        return np.array(img), get_palette(img)
-
-    img = img.convert('RGB').resize(size)
-    dither_mode = Image.Dither.FLOYDSTEINBERG if dither else Image.Dither.NONE
-    palette_mode = Image.Palette.WEB if dither else Image.Palette.ADAPTIVE
+    if img.mode == 'P' and img.size == size:
+        palette = get_palette(img)
+        if len(palette) <= ncolors:
+            return np.array(img), palette
+    if img.mode != 'RGB':
+        img = img.convert('RGB')
+    if img.size != size:
+        img = img.resize(size)
+    dither_mode = Dither.FLOYDSTEINBERG if dither else Dither.NONE
+    palette_mode = Palette.WEB if dither else Palette.ADAPTIVE
     palette_img = img.convert(
         'P', dither=dither_mode, palette=palette_mode, colors=ncolors)
     return np.array(palette_img), get_palette(palette_img)
